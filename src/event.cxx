@@ -24,19 +24,6 @@ namespace {
 constexpr double TINY = 1e-12;
 constexpr double Mproton = 0.938272;
 constexpr double Mneutron = 0.939565;
-// Generalized mean for p > 0.
-// M_p(a, b) = (1/2*(a^p + b^p))^(1/p)
-double pmean(double p, double a, double b) {
-  if (std::abs(p) < 1e-6) return std::sqrt(a*b);
-  else{
-    if (p>0.)
-      return std::pow(.5*(std::pow(a,p)+std::pow(b,p)), 1./p);
-    else{
-      if (a<TINY || b<TINY) return 0.;
-      else return std::pow(.5*(std::pow(a,p)+std::pow(b,p)), 1./p);
-    }
-  }
-}
 }  // unnamed namespace
 
 // Determine the grid parameters like so:
@@ -47,9 +34,7 @@ double pmean(double p, double a, double b) {
 //      does not evenly divide the config max, the actual max will be marginally
 //      larger (by at most one step size).
 Event::Event(const VarMap& var_map)
-    : mid_power_(var_map["mid-power"].as<double>()),
-      mid_norm_(var_map["mid-norm"].as<double>()),
-      overall_norm_(var_map["overall-norm"].as<double>()),
+    : overall_norm_(var_map["overall-norm"].as<double>()),
       flatness_(var_map["flatness"].as<double>()),
       shape_alpha_(var_map["shape-alpha"].as<double>()),
       shape_beta_(var_map["shape-beta"].as<double>()),
@@ -95,21 +80,11 @@ Event::Event(const VarMap& var_map)
   Pplus_ = (sqrts_/2. + nucleon_pabs_)/2.;
   // P- = (E-|Pz|)/2 = (sqrts/2.-pabs)/2. = Mproton * exp(-ybeam)
   Pminus_ = (sqrts_/2. - nucleon_pabs_)/2.;
-  // Midrapidity norm
-  norm_trento_ = mid_norm_ * Mproton * std::pow(sqrts_/Mproton, mid_power_);
-  // Compute central fireball normalization Ncentral
+  // Normalize the rapidity profile to unit energy in the fireball rest frame.
   auto f1 = [this](double eta){
     return this->central_profile(eta)*std::cosh(eta);
   };
-  double Ncentral = norm_trento_ * trapezoidal(f1, -eta_max_, eta_max_);
-  // Energy fraction of the projectile/target to be deposited in
-  // the central fireball, cannot be larger than one!
-  xloss_ = Ncentral/sqrts_;
-  if (xloss_>1.-TINY) {
-    std::cerr << "xloss = " << xloss_ << std::endl;
-    std::cerr << "central fireball too large!" << std::endl;
-    exit(-1);
-  }
+  central_integral_ = trapezoidal(f1, -eta_max_, eta_max_);
   // Normalziation for the fragmentation region, Nfrag_
   auto f2 = [this](double x){
     return this->frag_profile(x);
@@ -191,7 +166,7 @@ void Event::accumulate_TAB2D(NucleonData& A, NucleonData& B, NucleonCommon& prof
   double x = (xA+xB)/2.;
   double y = (yA+yB)/2.;
   // the max radius of Tpp
-  const double r = profile.max_impact();
+  const double r = profile.overlap_radius();
   int ixmin = clip(static_cast<int>((x-r)/dxy_), 0, nsteps_-1);
   int iymin = clip(static_cast<int>((y-r)/dxy_), 0, nsteps_-1);
   int ixmax = clip(static_cast<int>((x+r)/dxy_), 0, nsteps_-1);
@@ -266,17 +241,20 @@ void Event::compute_density() {
   // To parallelize density computation, we want to run the outermost loop in parallel,
   // so that we get the most work out of each thread for the cost of overhead.
   // Making the z loop outermost gives threads the best data locality (since Density_ is z-major),
-  // although we need to precompute TR and etacm first.
+  // although we need to precompute the fireball amplitude and rapidity first.
 
-  Grid TR{boost::extents[nsteps_][nsteps_]};
+  Grid central_amplitude{boost::extents[nsteps_][nsteps_]};
   Grid etaCM{boost::extents[nsteps_][nsteps_]};
 
   for (int iy = 0; iy < nsteps_; ++iy) {
     for (int ix = 0; ix < nsteps_; ++ix) {
       double ta = TA_[iy][ix];
       double tb = TB_[iy][ix];
-      TR[iy][ix] = pmean(0., ta, tb);
-      etaCM[iy][ix] = center_of_mass_eta(ta, tb);
+      // TA and TB already contain the sampled central fractions. Use the
+      // invariant energy of that matter, without applying the mean fraction again.
+      central_amplitude[iy][ix] =
+          std::hypot(sqrts_*std::sqrt(ta*tb), Mproton*(ta-tb)) / central_integral_;
+      etaCM[iy][ix] = (ta + tb > 0.) ? center_of_mass_eta(ta, tb) : 0.;
     }
   }
 
@@ -298,16 +276,16 @@ void Event::compute_density() {
 
     for (int iy = 0; iy < nsteps_; ++iy) {
       for (int ix = 0; ix < nsteps_; ++ix) {
-        double tr = TR[iy][ix], etacm = etaCM[iy][ix];
+        double amplitude = central_amplitude[iy][ix], etacm = etaCM[iy][ix];
         double fa = FA_[iy][ix];
         double fb = FB_[iy][ix];
-        if (tr < TINY && fa < TINY && fb < TINY) continue;
+        if (amplitude < TINY && fa < TINY && fb < TINY) continue;
 
         // central_profile, frag_profile, and FastExp operator() are all const (no side effects), safe to parallelize
         //   (and Boost::multi_array accesses are presumably thread-safe)
 
         double e_central = (std::abs(etas-etacm)<eta_max_)?
-                           (norm_trento_*tr*central_profile(etas-etacm)) : 0.;
+                           (amplitude*central_profile(etas-etacm)) : 0.;
         double e_fb = 0.;
         double xa = fastexp_xa_xb_(-eta_max_ + etas);
         double xb = fastexp_xa_xb_(-eta_max_ - etas);

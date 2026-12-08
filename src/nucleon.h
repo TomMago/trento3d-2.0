@@ -87,6 +87,9 @@ class NucleonCommon {
   /// The maximum impact parameter for participation.
   double max_impact() const;
 
+  /// The integration radius for the binary collision density.
+  double overlap_radius() const;
+
   /// Corners of the tile enclosing the nucleon thickness.
   std::array<double, 4> boundary(const NucleonData& nucleon) const;
 
@@ -256,8 +259,9 @@ inline double NucleonCommon::thickness(
       t += frac * fast_exp_(-.5*distance_sq/constituent_width_sq_);
   }
 
+  // Fractional settings sample an integer count without changing the nucleon's weight.
   return math::double_constants::one_div_two_pi
-        /constituent_width_sq_/constituent_number_raw_
+        /constituent_width_sq_/static_cast<double>(nucleon.constituents_.size())
         * t;
 }
 
@@ -294,7 +298,7 @@ inline double NucleonCommon::fragmentation(
   }
 
   return math::double_constants::one_div_two_pi
-        /constituent_width_sq_/constituent_number_raw_
+        /constituent_width_sq_/static_cast<double>(nucleon.constituents_.size())
         * t;
 }
 

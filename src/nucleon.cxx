@@ -140,7 +140,7 @@ NucleonCommon::NucleonCommon(const VarMap& var_map)
       constituent_number_(std::size_t(std::floor(constituent_number_raw_))),
       extra_constituent_probability_(constituent_number_raw_ - constituent_number_),
       sampling_width_(calc_sampling_width(var_map)),
-      max_impact_sq_(sqr(max_impact_widths*nucleon_width_)),
+      max_impact_sq_(sqr(max_impact_widths*form_width_)),
       constituent_width_sq_(sqr(constituent_width_)),
       constituent_radius_sq_(sqr(max_radius_widths*constituent_width_)),
       width_sqr_(sqr(nucleon_width_)),
@@ -179,6 +179,10 @@ NucleonCommon::NucleonCommon(const VarMap& var_map)
       exit(-1);
     }
     constituent_xloss_dist_ = boost::random::beta_distribution<>(a, b);
+}
+
+double NucleonCommon::overlap_radius() const {
+  return max_impact_widths*nucleon_width_;
 }
 
 }  // namespace trento3d

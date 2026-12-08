@@ -216,10 +216,10 @@ class Event {
   }
 
   /// Normalization factor.
-  double norm_trento_, Nfrag_, xloss_, Pplus_, Pminus_;
+  double central_integral_, Nfrag_, Pplus_, Pminus_;
 
   //const double scaling_p0_;
-  const double mid_power_, mid_norm_, overall_norm_, flatness_;
+  const double overall_norm_, flatness_;
   const double shape_alpha_, shape_beta_;
   const double kT_min_;
   const double sqrts_, nucleon_pabs_;
